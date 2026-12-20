@@ -1,7 +1,7 @@
-param([switch]$Crash,[switch]$StartMenu,[switch]$SettingsExit,[switch]$Tasks,[switch]$Monitors,[switch]$Commands)
+param([switch]$Crash,[switch]$StartMenu,[switch]$SettingsExit,[switch]$Tasks,[switch]$Monitors,[switch]$Commands,
+      [string]$exe=(Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\NewUI.exe'))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,UIAutomationClient,UIAutomationTypes
-$exe=Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\NewUI.exe'
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;

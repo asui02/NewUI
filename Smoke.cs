@@ -106,6 +106,9 @@ public partial class MainWindow
         Check(CitySettings.IsVisible && CityInput.IsKeyboardFocused);
         BackSettings(this,new RoutedEventArgs());
         Check(SettingsHome.IsVisible);
+        ShowUpdates(this,new RoutedEventArgs());
+        Check(UpdatePage.IsVisible && UpdateVersion.Text.Contains(AlphaSource.Display(AlphaSource.Build)) && UpdateAction.IsEnabled);
+        BackSettings(this,new RoutedEventArgs());
         Simulate(this,new RoutedEventArgs());
         Check(!Rail.IsVisible && !StatusBar.IsVisible);
         Toggle(Drawer);

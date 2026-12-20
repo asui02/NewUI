@@ -6,10 +6,16 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.0.21-alpha</Version>
+    <Authors>asui02</Authors>
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;Releases/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Fonts\*.ttf" />
     <Resource Include="logo.svg" />
     <None Update="Fonts\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

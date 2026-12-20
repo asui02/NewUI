@@ -83,12 +83,19 @@ internal static class ShellGuard
         var areas=new WorkAreas();
         int tick=0;
         var elapsed=Stopwatch.StartNew();
+        var startup=Stopwatch.StartNew();
+        bool confirmed=false;
         try
         {
             while(!owner.HasExited && !stop.WaitOne(0))
             {
                 if(heartbeat.WaitOne(0)) elapsed.Restart();
                 if(elapsed.Elapsed.TotalSeconds>8) return 2;
+                if(!confirmed && startup.Elapsed.TotalSeconds>=10)
+                {
+                    confirmed=true;
+                    AlphaRecovery.Finish(false);
+                }
                 var bars=Taskbars().ToArray();
                 foreach(var bar in bars)
                 {
@@ -113,6 +120,7 @@ internal static class ShellGuard
                     ShowWindowAsync(hwnd,8);
             }
             areas.Restore();
+            if(!confirmed && owner.HasExited && !stop.WaitOne(0)) AlphaRecovery.Finish(true);
         }
     }
 }

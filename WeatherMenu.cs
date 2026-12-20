@@ -79,6 +79,7 @@ public partial class MainWindow
     {
         cityLookup?.Cancel();
         CitySettings.Visibility=Visibility.Collapsed;
+        UpdatePage.Visibility=Visibility.Collapsed;
         SettingsHome.Visibility=Visibility.Visible;
     }
 

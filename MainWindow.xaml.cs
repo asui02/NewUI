@@ -22,6 +22,15 @@ public partial class MainWindow : Window
     {
         if(args is ["--guard",var pid] && int.TryParse(pid,out int owner)) return ShellGuard.Run(owner);
         if(args.Contains("--restore")) return ShellGuard.RequestExit();
+        bool installerLaunch=false;
+        Velopack.VelopackApp.Build()
+            .SetAutoApplyOnStartup(false)
+            .OnFirstRun(_=>installerLaunch=true)
+            .OnRestarted(_=>installerLaunch=true)
+            .Run();
+        if(installerLaunch) return 0;
+        if(args is ["--verify-feed",var path]) return AlphaSource.VerifyFile(path);
+        if(args is ["--verify-previous",var previous]) return AlphaSource.VerifyFile(previous,true);
         if(args.Contains("--smoke") || args.Contains("--preview")) return new Application().Run(new MainWindow());
         return DesktopSession.Run();
     }
@@ -51,6 +60,7 @@ public partial class MainWindow : Window
         InitRailCommands();
         InitPreviews();
         InitWeather();
+        InitUpdates();
         if(Environment.GetCommandLineArgs().Contains("--smoke")) DesktopBackground.Child=new Landscape();
         UpdateGlow();
         foreach(var (name,color) in new[]{("CPU","#FF7242"),("GPU","#26DFB3"),("RAM","#F8E74D"),("Диск","#85A8FF")})
@@ -293,7 +303,7 @@ public partial class MainWindow : Window
         {
             case Key.F1: Toggle(Drawer); break;
             case Key.F2 when Session==null: Simulate(sender,e); break;
-            case Key.Escape when activePanel==Settings && CitySettings.IsVisible: BackSettings(sender,e); break;
+            case Key.Escape when activePanel==Settings && (CitySettings.IsVisible || UpdatePage.IsVisible): BackSettings(sender,e); break;
             case Key.Escape: ClosePanels(); break;
             default: return;
         }

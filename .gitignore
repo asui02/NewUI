@@ -2,3 +2,9 @@ bin/
 obj/
 .vs/
 *.user
+artifacts/
+Releases/
+*.pfx
+*.pem
+*.key
+*.dpapi
