@@ -1,0 +1,100 @@
+name: NewUI Alpha
+on:
+  push:
+    tags: ['v0.*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a new Alpha prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+concurrency: newui-alpha
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PUBLISH_ALPHA: ${{ github.event_name == 'push' || inputs.publish }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Validate version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = ([xml](Get-Content NewUI.csproj -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^0\.0\.(\d+)-alpha$') { throw 'Expected 0.0.N-alpha' }
+          $tag = 'v0.{0:D3}' -f [int]$Matches[1]
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "Expected $tag" }
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -and $env:GITHUB_REF_NAME -ne 'main') { throw 'Use main or an Alpha tag' }
+          $tags = gh release list --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -or ($env:PUBLISH_ALPHA -eq 'true' -and $tags -contains $tag)) { throw 'Cannot create this release' }
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build and test
+        run: |
+          dotnet tool install vpk --version 1.2.161 --tool-path "$env:RUNNER_TEMP\vpk"
+          if ($LASTEXITCODE) { throw 'Cannot install Velopack' }
+          dotnet publish NewUI.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -o artifacts/app
+          if ($LASTEXITCODE) { throw 'Publish failed' }
+          $exe = 'bin\Release\net10.0-windows\win-x64\NewUI.exe'
+          $test = Start-Process $exe -ArgumentList '--smoke' -PassThru -Wait
+          if ($test.ExitCode) { throw 'Smoke test failed' }
+      - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $last = gh release list --exclude-drafts --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | startswith("v0.")))][0].tagName // empty'
+          if ($LASTEXITCODE) { throw 'Release lookup failed' }
+          if ($last -and $last -ne $env:TAG) {
+            gh release download $last -p '*-full.nupkg' -p 'releases.alpha.json*' -d artifacts/release
+            if ($LASTEXITCODE) { throw 'Download failed' }
+            $check = Start-Process artifacts/app/NewUI.exe -ArgumentList '--verify-previous', 'artifacts/release/releases.alpha.json' -PassThru -Wait
+            if ($check.ExitCode) { throw 'Previous release failed verification' }
+            Remove-Item artifacts/release/releases.alpha.json*
+          }
+          & "$env:RUNNER_TEMP\vpk\vpk.exe" pack -u NewUI.Alpha -v $env:VERSION -c alpha -r win-x64 -p artifacts/app -e NewUI.exe --packTitle NewUI --packAuthors asui02 --releaseNotes RELEASE-NOTES.md -o artifacts/release
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          $file = 'artifacts/release/releases.alpha.json'
+          $feed = Get-Content $file -Raw | ConvertFrom-Json
+          $feed.Assets = @($feed.Assets | Where-Object Version -eq $env:VERSION)
+          $feed | ConvertTo-Json -Depth 10 -Compress | Set-Content $file -Encoding utf8NoBOM
+      - name: Sign Alpha manifest
+        env:
+          ALPHA_KEY: ${{ secrets.NEWUI_ALPHA_SIGNING_KEY }}
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'newui-alpha.pk8'
+          $file = 'artifacts/release/releases.alpha.json'
+          try {
+            [IO.File]::WriteAllBytes($key,[Convert]::FromBase64String($env:ALPHA_KEY))
+            Remove-Item Env:ALPHA_KEY
+            & 'C:\Program Files\Git\usr\bin\openssl.exe' dgst -sha256 -keyform DER -sign $key -out "$file.sig" $file
+            if ($LASTEXITCODE) { throw 'Signing failed' }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+      - name: Verify and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = 'artifacts/release'
+          $check = Start-Process artifacts/app/NewUI.exe -ArgumentList '--verify-feed', "$dir/releases.alpha.json" -PassThru -Wait
+          if ($check.ExitCode) { throw 'Signature or package check failed' }
+          Rename-Item "$dir/NewUI.Alpha-alpha-Setup.exe" 'NewUI-Setup.exe'
+          Rename-Item "$dir/NewUI.Alpha-alpha-Portable.zip" 'NewUI-Portable.zip'
+          $files = (Get-ChildItem "$dir/*" -Include '*.exe','*.zip','releases.alpha.json*',"NewUI.Alpha-$env:VERSION-alpha-*.nupkg").FullName
+          if ($files.Count -lt 5) { throw 'Incomplete release' }
+          if ($env:PUBLISH_ALPHA -eq 'true') {
+            gh release create $env:TAG @files --target $env:GITHUB_SHA --prerelease --title "NewUI $env:TAG Alpha" --notes-file RELEASE-NOTES.md
+          }

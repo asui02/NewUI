@@ -46,3 +46,9 @@ dotnet run -c Release
 Настройки, закреплённые приложения и последние данные о погоде хранятся в `%LOCALAPPDATA%\NewUI`. При поиске города его название передаётся [Open-Meteo](https://open-meteo.com/) (данные GeoNames). Для получения погоды координаты города передаются [MET Norway](https://api.met.no/) или резервному сервису Open-Meteo.
 
 Шрифт Inter распространяется на условиях [SIL Open Font License](Fonts/LICENSE.txt).
+
+## Выпуск следующей Alpha
+
+1. Обновите `Version` в `NewUI.csproj` и текст `RELEASE-NOTES.md`. Внутреннему номеру `0.0.22-alpha` соответствует публичный тег `v0.022`.
+2. Отправьте изменения в `main`. Запуск **Actions → NewUI Alpha → Run workflow** без флажка публикации проверяет сборку и подпись.
+3. Создайте и отправьте соответствующий тег. GitHub Actions собирает установщик и ZIP, формирует обновление Velopack и публикует предварительный выпуск. Секрет репозитория `NEWUI_ALPHA_SIGNING_KEY` должен соответствовать открытому ключу в `AlphaSource.cs`.
