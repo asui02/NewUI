@@ -58,7 +58,7 @@ jobs:
           $last = gh release list --exclude-drafts --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | startswith("v0.")))][0].tagName // empty'
           if ($LASTEXITCODE) { throw 'Release lookup failed' }
           if ($last -and $last -ne $env:TAG) {
-            gh release download $last -p '*-full.nupkg' -p 'releases.alpha.json*' -d artifacts/release
+            gh release download $last -p '*-full.nupkg' -p 'releases.alpha.json*' --dir artifacts/release
             if ($LASTEXITCODE) { throw 'Download failed' }
             $check = Start-Process artifacts/app/NewUI.exe -ArgumentList '--verify-previous', 'artifacts/release/releases.alpha.json' -PassThru -Wait
             if ($check.ExitCode) { throw 'Previous release failed verification' }
