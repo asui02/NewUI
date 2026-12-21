@@ -41,6 +41,9 @@ internal sealed class DesktopSession : IDisposable
     readonly EventWaitHandle stop=new(false,EventResetMode.ManualReset,ShellGuard.StopName);
     readonly EventWaitHandle pulse=new(false,EventResetMode.AutoReset,ShellGuard.PulseName(Environment.ProcessId));
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(500)};
+    // F11 and video players can change bounds without changing the foreground HWND.
+    readonly DispatcherTimer focusTimer=new(){Interval=TimeSpan.FromMilliseconds(100)};
+    readonly Dictionary<nint,nint> fullscreen=new();
     readonly ForegroundCallback foreground;
     readonly WindowCatalog windows=new();
     Process? guard;
@@ -69,6 +72,8 @@ internal sealed class DesktopSession : IDisposable
             return 1;
         }
         SystemEvents.DisplaySettingsChanged+=DisplayChanged;
+        focusTimer.Tick+=(_,_)=>UpdateRailFocus(GetForegroundWindow());
+        focusTimer.Start();
         timer.Tick+=(_,_)=>{
             if(guard?.HasExited==true || stop.WaitOne(0)) Exit();
             else
@@ -136,6 +141,8 @@ internal sealed class DesktopSession : IDisposable
         root.Children.Add(view.Settings);
         menu.PreviewKeyDown+=view.KeyPressed;
         menu.Deactivated+=(_,_)=>{
+            // A press on the gear is handled by its Click event on release.
+            if(view.SettingsButton.IsMouseOver && System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Pressed) return;
             if(!exiting && raised==Handle(menu)) view.DismissStart();
         };
         menu.Closing+=(_,e)=>{
@@ -157,6 +164,7 @@ internal sealed class DesktopSession : IDisposable
         foreach(var old in views.Keys.Except(screens.Keys).ToArray())
         {
             var view=views[old];
+            fullscreen.Remove(old);
             ReturnToDesktop(view);
             if(menus.Remove(view,out var menu)) menu.Close();
             views.Remove(old);
@@ -223,10 +231,12 @@ internal sealed class DesktopSession : IDisposable
         {
             var host=rails[monitor];
             bool visible=selectedMonitor==0 || selectedMonitor==monitor;
+            ShellGuard.SetProp(Handle(host),ShellGuard.RailEnabled,visible ? 1 : 2);
             if(visible && !host.IsVisible) host.Show();
             if(!visible && host.IsVisible) host.Hide();
             view.UpdateRailOptions(displays,selectedMonitor,monitor,fallback);
         }
+        UpdateRailFocus(GetForegroundWindow());
         app.Dispatcher.InvokeAsync(RefreshWindows);
     }
 
@@ -279,16 +289,45 @@ internal sealed class DesktopSession : IDisposable
         return 0;
     }
 
+    void UpdateRailFocus(nint foreground,bool changed=false)
+    {
+        if(exiting || foreground==0) return;
+        ShellGuard.GetWindowThreadProcessId(foreground,out int pid);
+        var monitor=MonitorFromWindow(foreground,2);
+        bool external=pid!=0 && pid!=Environment.ProcessId;
+        foreach(var (screen,rail) in rails)
+        {
+            if(selectedMonitor!=0 && selectedMonitor!=screen) continue;
+            var view=views[screen];
+            // A second display can continue playing fullscreen video while the user works elsewhere.
+            var candidate=screen==monitor ? (external ? foreground : 0) : fullscreen.GetValueOrDefault(screen);
+            bool covered=view!=activeView && candidate!=0 && WorkAreas.Fullscreen(candidate,screen);
+            if(covered) fullscreen[screen]=candidate;
+            else fullscreen.Remove(screen);
+            bool wasCovered=!rail.IsVisible;
+            if(covered==wasCovered && !(changed && external && !covered)) continue;
+            // Leave the native host registered so maximized apps keep their work area.
+            if(covered)
+            {
+                view.SuspendRail();
+                rail.Hide();
+            }
+            else
+            {
+                if(!rail.IsVisible) rail.Show();
+                SetWindowPos(Handle(rail),-1,0,0,0,0,NoSizeMove|NoActivate);
+            }
+        }
+    }
+
     void ForegroundChanged(nint hookId,uint evt,nint hwnd,int obj,int child,uint thread,uint time)
     {
         if(exiting || hwnd==0 || GetForegroundWindow()!=hwnd) return;
         var active=WindowCatalog.ActiveRoot(hwnd==raised ? previous : hwnd);
         foreach(var desktop in views.Values) desktop.MarkFocusedWindow(active);
+        UpdateRailFocus(hwnd,true);
         ShellGuard.GetWindowThreadProcessId(hwnd,out int pid);
         if(pid==Environment.ProcessId) return;
-        // Activating another topmost window can move it ahead of the rail.
-        foreach(var rail in rails.Values)
-            if(rail.IsVisible) SetWindowPos(Handle(rail),-1,0,0,0,0,NoSizeMove|NoActivate);
         if(!ShellGuard.OwnedBy(pid,"StartMenuExperienceHost")) return;
         if(views.TryGetValue(MenuMonitor(hwnd),out var view)) ActivateStart(view,hwnd);
     }
@@ -318,7 +357,11 @@ internal sealed class DesktopSession : IDisposable
     internal void RaiseMenu(MainWindow view,bool drawer=false)
     {
         var menu=drawer ? Window.GetWindow(view.RailBody)! : menus[view];
-        if(activeHost==menu) return;
+        if(activeHost==menu)
+        {
+            if(GetForegroundWindow()!=raised) SetForegroundWindow(raised);
+            return;
+        }
         if(activeView!=null && activeView!=view)
         {
             var old=activeView;
@@ -330,6 +373,7 @@ internal sealed class DesktopSession : IDisposable
         activeView=view;
         activeHost=menu;
         raised=Handle(menu);
+        UpdateRailFocus(GetForegroundWindow());
         if(oldHost==menus[view]) oldHost.Hide();
         if(!menu.IsVisible) menu.Show();
         SetWindowPos(raised,-1,0,0,0,0,NoSizeMove|NoActivate);
@@ -354,6 +398,7 @@ internal sealed class DesktopSession : IDisposable
             view.DesktopRoot.Children.Add(view.Edge);
         }
         previous=0;
+        UpdateRailFocus(GetForegroundWindow());
     }
     internal void RaiseStats(MainWindow view)
     {
@@ -372,6 +417,8 @@ internal sealed class DesktopSession : IDisposable
     public void Dispose()
     {
         timer.Stop();
+        focusTimer.Stop();
+        TaskMotion.Stop();
         shortcut?.Dispose();
         SystemEvents.DisplaySettingsChanged-=DisplayChanged;
         if(hook!=0) UnhookWinEvent(hook);

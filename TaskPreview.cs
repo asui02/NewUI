@@ -5,28 +5,33 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using static NewUI.DwmThumbnails;
 
 namespace NewUI;
 
-// An opaque, non-activating top-level window is a DWM thumbnail destination.
-internal sealed class TaskPreview : Window
+internal static class DwmThumbnails
 {
-    [StructLayout(LayoutKind.Sequential)] struct NativeSize { public int Width,Height; }
-    [StructLayout(LayoutKind.Sequential)] struct Bounds { public int L,T,R,B; }
+    [StructLayout(LayoutKind.Sequential)] internal struct NativeSize { public int Width,Height; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Bounds { public int L,T,R,B; }
     [StructLayout(LayoutKind.Sequential)]
-    struct Properties
+    internal struct Properties
     {
         public uint Flags;
         public Bounds Destination,Source;
         public byte Opacity;
         public int Visible,ClientOnly;
     }
-    [DllImport("dwmapi.dll")] static extern int DwmRegisterThumbnail(nint destination,nint source,out nint thumbnail);
-    [DllImport("dwmapi.dll")] static extern int DwmUnregisterThumbnail(nint thumbnail);
-    [DllImport("dwmapi.dll")] static extern int DwmQueryThumbnailSourceSize(nint thumbnail,out NativeSize size);
-    [DllImport("dwmapi.dll")] static extern int DwmUpdateThumbnailProperties(nint thumbnail,ref Properties properties);
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
+    [DllImport("dwmapi.dll")] internal static extern int DwmRegisterThumbnail(nint destination,nint source,out nint thumbnail);
+    [DllImport("dwmapi.dll")] internal static extern int DwmUnregisterThumbnail(nint thumbnail);
+    [DllImport("dwmapi.dll")] internal static extern int DwmQueryThumbnailSourceSize(nint thumbnail,out NativeSize size);
+    [DllImport("dwmapi.dll")] internal static extern int DwmUpdateThumbnailProperties(nint thumbnail,ref Properties properties);
+    [DllImport("dwmapi.dll")] internal static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
+    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
+}
+
+// An opaque, non-activating top-level window is a DWM thumbnail destination.
+internal sealed class TaskPreview : Window
+{
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd,out Bounds rect);
 
     readonly MainWindow desktop;

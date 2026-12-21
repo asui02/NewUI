@@ -93,6 +93,51 @@ internal sealed class WorkAreas
         return SystemParametersInfoW(0x2F,0,ref rect,0);
     }
 
+    static bool Covers(Box bounds,Box screen)=>bounds.Left<=screen.Left+2 && bounds.Top<=screen.Top+2 &&
+        bounds.Right>=screen.Right-2 && bounds.Bottom>=screen.Bottom-2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placement { public int Size,Flags,Show,MinX,MinY,MaxX,MaxY; public Box Normal; }
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(nint hwnd,ref Placement placement);
+
+    internal static bool AnimationBounds(nint hwnd,nint monitor,bool restoring,out Box bounds)
+    {
+        bounds=default;
+        var m=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+        if(!GetMonitorInfoW(monitor,ref m)) return false;
+        if(!restoring)
+        {
+            if(Frame(hwnd,9,out bounds,16)!=0) return false;
+        }
+        else
+        {
+            var p=new Placement{Size=Marshal.SizeOf<Placement>()};
+            if(!GetWindowPlacement(hwnd,ref p)) return false;
+            // WPF_RESTORETOMAXIMIZED; normal placement is in workspace coordinates.
+            int x=m.Work.Left-m.Screen.Left,y=m.Work.Top-m.Screen.Top;
+            var r=p.Normal;
+            bounds=(p.Flags&2)!=0 ? m.Work : new(r.Left+x,r.Top+y,r.Right+x,r.Bottom+y);
+        }
+        return !Covers(bounds,m.Screen) && bounds.Right>bounds.Left && bounds.Bottom>bounds.Top &&
+            bounds.Right>m.Screen.Left && bounds.Left<m.Screen.Right && bounds.Bottom>m.Screen.Top && bounds.Top<m.Screen.Bottom;
+    }
+
+    internal static bool Fullscreen(nint hwnd,nint monitor)
+    {
+        if(hwnd==0 || !IsWindowVisible(hwnd) || IsIconic(hwnd) || (GetWindowLongW(hwnd,-20)&0x08000000)!=0) return false;
+        if(Cloaked(hwnd,14,out var hidden,4)==0 && hidden!=0) return false;
+        var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+        return GetMonitorInfoW(monitor,ref info) && CoversMonitor(hwnd,info.Screen);
+    }
+
+    static bool CoversMonitor(nint hwnd,Box screen)
+    {
+        // Compare with the whole monitor, not rcWork. Maximized windows leave the rail inset.
+        if(Frame(hwnd,9,out var frame,16)==0 && Covers(frame,screen)) return true;
+        // DWM may keep a scaled or stale frame during fullscreen transitions.
+        return GetWindowRect(hwnd,out var rect) && Covers(rect,screen);
+    }
+
     // Work areas constrain maximization and Snap, but do not constrain free dragging.
     // Only adjust ordinary frames resting on the rail; leave multi-monitor spans alone.
     internal void FitWindows(int owner)
@@ -111,7 +156,7 @@ internal sealed class WorkAreas
             if(Frame(hwnd,9,out var frame,16)!=0 || !GetWindowRect(hwnd,out var rect)) return true;
             seen.Add(hwnd);
             int gap=m.Applied.Left-frame.Left;
-            if(gap<=0 || frame.Left<m.Screen.Left-2 || frame.Right>m.Screen.Right+2 ||
+            if(gap<=0 || frame.Left<m.Screen.Left-2 || frame.Right>m.Screen.Right+2 || CoversMonitor(hwnd,m.Screen) ||
                frame.Right<=m.Applied.Left || frame.Bottom<=frame.Top)
             {
                 attempted.Remove(hwnd);

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.0.21-alpha</Version>
+    <Version>0.0.22-alpha</Version>
     <Authors>asui02</Authors>
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts/**;Releases/**</DefaultItemExcludes>
   </PropertyGroup>

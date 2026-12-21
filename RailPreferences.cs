@@ -40,8 +40,14 @@ internal sealed record DisplayOption(nint Monitor,string Key,string Number,strin
         if(!GetMonitorInfoW(monitor,ref info)) return new(monitor,monitor.ToString(),"?", "Монитор",false);
         var device=new Device{Size=Marshal.SizeOf<Device>()};
         // The interface path survives changes to the DISPLAY number on reconnect.
-        string key=EnumDisplayDevicesW(info.Name,0,ref device,1) && !string.IsNullOrEmpty(device.Interface)
-            ? device.Interface : info.Name;
+        string key=info.Name;
+        // Inactive panels can appear first under multiple display adapters.
+        for(uint i=0;EnumDisplayDevicesW(info.Name,i,ref device,1);i++)
+        {
+            if((device.Flags&1)==0 || string.IsNullOrEmpty(device.Interface)) continue;
+            key=device.Interface;
+            break;
+        }
         var number=info.Name.Replace(@"\\.\DISPLAY","",StringComparison.OrdinalIgnoreCase);
         var b=info.Screen;
         bool primary=(info.Flags&1)!=0;

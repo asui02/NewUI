@@ -1,4 +1,4 @@
-param([switch]$Crash,[switch]$StartMenu,[switch]$SettingsExit,[switch]$Tasks,[switch]$Monitors,[switch]$Commands,
+param([switch]$Crash,[switch]$StartMenu,[switch]$SettingsExit,[switch]$Tasks,[switch]$Monitors,[switch]$Commands,[switch]$Drag,
       [string]$exe=(Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\NewUI.exe'))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,UIAutomationClient,UIAutomationTypes
@@ -15,6 +15,20 @@ public class DesktopCheck {
     [DllImport("user32")] public static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32")] public static extern IntPtr FindWindow(string c,string s);
+    [DllImport("user32",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string key);
+    public static int MotionWidth(bool sample=false){
+        var h=FindWindow(null,"NewUI.TaskMotion");
+        RECT r;
+        if(!IsWindowVisible(h) || !GetWindowRect(h,out r))return 0;
+        if(sample) {
+            var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+            GetWindowRect(h,out r);
+            bool red=RedAt((r.l+r.r)/2,(r.t+r.b)/2);
+            SetThreadDpiAwarenessContext(old);
+            return red ? 1 : 0;
+        }
+        return r.r-r.l;
+    }
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] public static extern bool SetPhysicalCursorPos(int x,int y);
     [DllImport("user32")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,IntPtr extra);
@@ -46,7 +60,12 @@ public class DesktopCheck {
         return FindWindow(null,"NewUI.Rail."+MonitorFromRect(ref r,2));
     }
     [DllImport("user32")] static extern bool GetMonitorInfo(IntPtr mon,ref Monitor info);
-    [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    public static int[] PhysicalScreen(IntPtr hwnd){
+        var m=new Monitor{size=40};
+        GetMonitorInfo(MonitorFromWindow(hwnd,2),ref m);
+        return new[]{m.screen.l,m.screen.t,m.screen.r-m.screen.l,m.screen.b-m.screen.t};
+    }
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h,int attr,out RECT rect,int size);
     [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
     public static bool Fits(IntPtr hwnd){
@@ -73,6 +92,21 @@ public class DesktopCheck {
     }
     [DllImport("user32")] static extern IntPtr WindowFromPoint(long point);
     static IntPtr Hit(int x,int y){return WindowFromPoint(((long)y<<32)|(uint)x);}
+    public static bool LeftEdge(IntPtr app,bool fullscreen){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try {
+            var m=new Monitor{size=40};
+            GetMonitorInfo(MonitorFromWindow(app,2),ref m);
+            int x=m.screen.l+10,y=(m.screen.t+m.screen.b)/2;
+            var hit=Hit(x,y);
+            RECT fr; DwmGetWindowAttribute(app,9,out fr,16);
+            RECT raw; GetWindowRect(app,out raw);
+            Console.WriteLine("Raw: {0},{1}-{2},{3}, screen={4}x{5}",raw.l,raw.t,raw.r,raw.b,m.screen.r,m.screen.b);
+            Console.WriteLine("Frame: {0},{1}-{2},{3}, maximized={4}",fr.l,fr.t,fr.r,fr.b,IsZoomed(app));
+            Console.WriteLine("Fullscreen={0}, app={1}, rail={2}, edge={3}, focus={4}",fullscreen,app,Rail(app),hit,GetForegroundWindow());
+            return m.work.l>m.screen.l && (fullscreen ? hit==app && RedAt(x,y) : hit==Rail(app));
+        } finally { SetThreadDpiAwarenessContext(old); }
+    }
     public static bool PassThrough(IntPtr app){
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try {
@@ -121,6 +155,7 @@ public class DesktopCheck {
 }
 '@
 if(Get-Process NewUI -ErrorAction SilentlyContinue){throw 'Close existing NewUI before this test.'}
+if($Monitors){Remove-Item "$env:LOCALAPPDATA\NewUI\monitor.test" -ErrorAction SilentlyContinue}
 $bar=[DesktopCheck]::FindWindow('Shell_TrayWnd',$null)
 if(![DesktopCheck]::IsWindowVisible($bar)){throw 'Taskbar not initially visible'}
 $before=[DesktopCheck]::Area($bar)
@@ -134,12 +169,65 @@ try {
     $rail=[DesktopCheck]::Rail($hwnd)
     $overlay=[DesktopCheck]::Menu($hwnd)
     if(!$rail){throw 'Missing rail'}
+    if($Drag){
+        $root=[Windows.Automation.AutomationElement]::FromHandle($rail)
+        $oldCursor=[Windows.Forms.Cursor]::Position
+        $find=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Button)
+        function DragIcon($from,$to){
+            $a=$from.Current.BoundingRectangle
+            $b=$to.Current.BoundingRectangle
+            $x=[int]($a.Left+$a.Width/2)
+            $y=[int]($a.Top+$a.Height/2)
+            [void][DesktopCheck]::SetPhysicalCursorPos($x,$y)
+            Start-Sleep -Milliseconds 80
+            [DesktopCheck]::mouse_event(2,0,0,0,0)
+            try{
+                foreach($step in 1..8){
+                    [void][DesktopCheck]::SetPhysicalCursorPos($x,[int]($y+($b.Top-$a.Top)*$step/8))
+                    Start-Sleep -Milliseconds 35
+                }
+            }finally{[DesktopCheck]::mouse_event(4,0,0,0,0)}
+            Start-Sleep -Milliseconds 850
+            if([Math]::Abs($from.Current.BoundingRectangle.Top-$b.Top) -gt 2){throw 'Icon did not move'}
+        }
+        $icons=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$find) | Where-Object {!$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0} | Sort-Object {$_.Current.BoundingRectangle.Top})
+        DragIcon $icons[1] $icons[2]
+        $tasksOnRail=@($icons | Where-Object {$_.Current.AutomationId -like 'Task_*'})
+        if($tasksOnRail.Count -ge 2){DragIcon $tasksOnRail[0] $tasksOnRail[1]}
+        Get-Content "$env:LOCALAPPDATA\NewUI\order.$($ui.Id).test" | ConvertFrom-Json | ForEach-Object {"Saved order for $($_.Count) icons"}
+        [Windows.Forms.Cursor]::Position=$oldCursor
+    }
     if($Commands){
         $root=[Windows.Automation.AutomationElement]::FromHandle($rail)
         $condition=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),'SettingsButton'
         $bounds=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition).Current.BoundingRectangle
         $oldCursor=[Windows.Forms.Cursor]::Position
         [void][DesktopCheck]::SetPhysicalCursorPos([int]($bounds.Left+10),[int]($bounds.Top+10))
+        function ClickGear {
+            [DesktopCheck]::mouse_event(2,0,0,0,0)
+            Start-Sleep -Milliseconds 35
+            [DesktopCheck]::mouse_event(4,0,0,0,0)
+        }
+        Start-Sleep -Milliseconds 100
+        ClickGear
+        Start-Sleep -Milliseconds 350
+        if(![DesktopCheck]::IsWindowVisible($overlay)){throw 'Gear failed to open settings'}
+        ClickGear
+        Start-Sleep -Milliseconds 45
+        if(![DesktopCheck]::IsWindowVisible($overlay)){throw 'Settings closed without animation'}
+        Start-Sleep -Milliseconds 300
+        if([DesktopCheck]::IsWindowVisible($overlay)){throw 'Gear reopened settings instead of closing'}
+        ClickGear
+        Start-Sleep -Milliseconds 90
+        ClickGear
+        Start-Sleep -Milliseconds 50
+        ClickGear
+        Start-Sleep -Milliseconds 350
+        if(![DesktopCheck]::IsWindowVisible($overlay)){throw 'Rapid settings toggle failed'}
+        ClickGear
+        Start-Sleep -Milliseconds 300
+        if([DesktopCheck]::IsWindowVisible($overlay)){throw 'Settings stayed open'}
+        'Settings click, animated close and reversal passed'
         [DesktopCheck]::mouse_event(8,0,0,0,0)
         [DesktopCheck]::mouse_event(16,0,0,0,0)
         Start-Sleep -Milliseconds 450
@@ -172,7 +260,7 @@ try {
                 $h=[DesktopCheck]::At(($item.Bounds.X+5),($item.Bounds.Y+5))
                 $enabled=$item.DeviceName -eq $screen.DeviceName
                 $area=[DesktopCheck]::Area($h)
-                Write-Output "$($item.DeviceName): $area"
+                Write-Output "$($item.DeviceName): $area visible=$([DesktopCheck]::IsWindowVisible($h))"
                 if([DesktopCheck]::IsWindowVisible($h) -ne $enabled -or ($area -ne '0,0,0,0') -ne $enabled){throw 'Incorrect single-screen layout'}
             }
         }
@@ -192,6 +280,7 @@ try {
         $form.Left=[int]($rect.X+1)
         $form.Top=[int]($rect.Y+100)
         $form.Text='NewUI task test'
+        $form.BackColor=[Drawing.Color]::Red
         $form.Show()
         $id='Task_'+$form.Handle.ToInt64()
         $condition=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),$id
@@ -209,9 +298,56 @@ try {
         if(![DesktopCheck]::Fits($form.Handle)){throw 'Maximized frame does not fit'}
         $form.WindowState='Minimized'
         Pump
-        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $oldCursor=[Windows.Forms.Cursor]::Position
+        function CheckMotion($restore,$animate=$true){
+            $b=$button.Current.BoundingRectangle
+            [void][DesktopCheck]::SetPhysicalCursorPos([int]($b.Left+10),[int]($b.Top+10))
+            Start-Sleep -Milliseconds 50
+            [DesktopCheck]::mouse_event(2,0,0,0,0)
+            [DesktopCheck]::mouse_event(4,0,0,0,0)
+            [Windows.Forms.Cursor]::Position=$oldCursor
+            $painted=$false
+            $widths=for($j=0;$j -lt 65;$j++){
+                [Windows.Forms.Application]::DoEvents()
+                $w=[DesktopCheck]::MotionWidth($false)
+                if(!$painted -and $w -gt 300){$painted=[DesktopCheck]::MotionWidth($true) -eq 1}
+                if($w -gt 0){$w}
+                Start-Sleep -Milliseconds 8
+            }
+            Write-Host "Restore=$restore widths=$widths state=$($form.WindowState) foreground=$([DesktopCheck]::GetForegroundWindow()) form=$($form.Handle)"
+            if($animate){
+                if(($widths | Sort-Object -Unique).Count -lt 5 -or ($widths[-1] -gt $widths[0]) -ne $restore){throw 'Incorrect transition'}
+                if(!$painted){throw 'Missing DWM transition content'}
+            }elseif($widths.Count){throw 'Animation still enabled'}
+            if([DesktopCheck]::MotionWidth($false) -or [DesktopCheck]::GetProp($form.Handle,'NewUI.Motion.Owner').ToInt64()){throw 'Motion cleanup failed'}
+            if([DesktopCheck]::GetProp($form.Handle,'NewUI.Motion.Frozen').ToInt64()){throw 'Thumbnail stayed frozen'}
+            if(($form.WindowState -eq 'Minimized') -eq $restore){throw 'Unexpected window state'}
+        }
+        CheckMotion $true
+        $form.Activate()
+        [Windows.Forms.Application]::DoEvents()
+        CheckMotion $false
+        CheckMotion $true
+        function ToggleMotion {
+            $settingsCondition=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),'SettingsButton'
+            $settings=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$settingsCondition)
+            $settings.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Pump
+            $options=[Windows.Automation.AutomationElement]::FromHandle($overlay)
+            $motionCondition=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),'WindowMotion'
+            $toggle=$options.FindFirst([Windows.Automation.TreeScope]::Descendants,$motionCondition)
+            $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Pump
+            [void][DesktopCheck]::PostMessage($overlay,0x100,27,1)
+            [void][DesktopCheck]::PostMessage($overlay,0x101,27,1)
+            Pump
+        }
+        ToggleMotion
+        $form.WindowState='Minimized'
         Pump
-        if($form.WindowState -eq 'Minimized'){throw 'Window still minimized'}
+        CheckMotion $true $false
+        ToggleMotion
+        if(Test-Path "$env:LOCALAPPDATA\NewUI\motion.test"){throw 'Motion preference not restored'}
         $other=New-Object Windows.Forms.Form
         $other.StartPosition='Manual'
         $other.Left=[int]($rect.X+450)
@@ -291,11 +427,13 @@ try {
     }
     if($StartMenu){
         Add-Type -AssemblyName System.Windows.Forms
+        $oldDpi=[DesktopCheck]::SetThreadDpiAwarenessContext([IntPtr](-4))
         $form=New-Object Windows.Forms.Form
         $form.Text='NewUI test'
-        $screen=[Windows.Forms.Screen]::FromHandle([DesktopCheck]::GetForegroundWindow())
+        $bounds=[DesktopCheck]::PhysicalScreen([DesktopCheck]::GetForegroundWindow())
+        $screenBounds=New-Object Drawing.Rectangle $bounds[0],$bounds[1],$bounds[2],$bounds[3]
         $form.StartPosition='Manual'
-        $form.Location=New-Object Drawing.Point ($screen.Bounds.X+100),($screen.Bounds.Y+100)
+        $form.Location=New-Object Drawing.Point ($screenBounds.X+100),($screenBounds.Y+100)
         $form.BackColor=[Drawing.Color]::Red
         $form.TopMost=$true
         $form.Show()
@@ -316,6 +454,42 @@ try {
         for($i=0;$i -lt 15;$i++){[Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20}
         if([DesktopCheck]::GetForegroundWindow() -eq $menu){throw 'Menu did not release focus after Escape'}
         if(![DesktopCheck]::PassThrough($form.Handle)){throw 'Closed menu blocks application'}
+        function FocusPump {for($j=0;$j -lt 35;$j++){[Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20}}
+        if([DesktopCheck]::GetForegroundWindow() -ne $form.Handle){
+            [DesktopCheck]::keybd_event(91,91,1,0)
+            Start-Sleep -Milliseconds 80
+            [DesktopCheck]::keybd_event(91,91,3,0)
+            FocusPump
+            $testRoot=[Windows.Automation.AutomationElement]::FromHandle([DesktopCheck]::Rail($form.Handle))
+            $testCond=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),("Task_"+$form.Handle.ToInt64())
+            $item=$testRoot.FindFirst([Windows.Automation.TreeScope]::Descendants,$testCond)
+            $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            FocusPump
+        }
+        if([DesktopCheck]::GetForegroundWindow() -ne $form.Handle){throw 'Could not focus test window'}
+        if(![DesktopCheck]::LeftEdge($form.Handle,$false)){throw 'Maximized app hid the rail'}
+        $form.WindowState='Normal'
+        $form.FormBorderStyle='None'
+        $form.Bounds=$screenBounds
+        $form.Activate()
+        FocusPump
+        if(![DesktopCheck]::LeftEdge($form.Handle,$true)){throw 'Fullscreen app did not cover rail'}
+        [DesktopCheck]::keybd_event(91,91,1,0)
+        Start-Sleep -Milliseconds 80
+        [DesktopCheck]::keybd_event(91,91,3,0)
+        FocusPump
+        if([DesktopCheck]::GetForegroundWindow() -ne $menu -or ![DesktopCheck]::LeftEdge($form.Handle,$false) -or [DesktopCheck]::PassThrough($form.Handle)){throw 'Win did not reveal menu over fullscreen'}
+        [void][DesktopCheck]::PostMessage($menu,0x100,27,1)
+        [void][DesktopCheck]::PostMessage($menu,0x101,27,1)
+        FocusPump
+        if(![DesktopCheck]::LeftEdge($form.Handle,$true)){throw 'Rail remained after closing menu'}
+        $form.Width=$form.Width-150
+        $form.Left=$screenBounds.X+80
+        FocusPump
+        if(![DesktopCheck]::LeftEdge($form.Handle,$false)){throw 'Rail not restored after fullscreen'}
+        $form.Close()
+        [void][DesktopCheck]::SetThreadDpiAwarenessContext($oldDpi)
+        $oldDpi=$null
     }
     if($SettingsExit){
         Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -338,8 +512,12 @@ try {
     'Taskbar restored'
 } finally {
     Remove-Item "$env:LOCALAPPDATA\NewUI\pins.$($ui.Id).test" -ErrorAction SilentlyContinue
+    Remove-Item "$env:LOCALAPPDATA\NewUI\order.$($ui.Id).test" -ErrorAction SilentlyContinue
     if($oldCursor){[Windows.Forms.Cursor]::Position=$oldCursor}
     if($other){$other.Dispose()}
     if($form){$form.Dispose()}
+    if($oldDpi){[void][DesktopCheck]::SetThreadDpiAwarenessContext($oldDpi)}
+    if($Monitors){Remove-Item "$env:LOCALAPPDATA\NewUI\monitor.test" -ErrorAction SilentlyContinue}
+    if($Tasks){Remove-Item "$env:LOCALAPPDATA\NewUI\motion.test" -ErrorAction SilentlyContinue}
     if(!$ui.HasExited -or ![DesktopCheck]::IsWindowVisible($bar)){Start-Process $exe '--restore' -Wait}
 }

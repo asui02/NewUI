@@ -63,8 +63,15 @@ public partial class MainWindow
     TaskPreview? preview;
     nint focusedTask;
 
+    internal void SuspendRail()
+    {
+        FinishDrag(false);
+        HidePreview(true);
+    }
+
     void InitPreviews()
     {
+        InitRailDrag();
         previewDelay.Tick+=(_,_)=>{
             previewDelay.Stop();
             if(pendingButton is {IsMouseOver:true} button) ShowPreview(button);
@@ -77,34 +84,30 @@ public partial class MainWindow
     internal void ShowWindows(IEnumerable<TaskWindow> windows,nint active)
     {
         focusedTask=active;
+        if(dragging) return;
         var groups=windows.ToLookup(w=>w.AppId,StringComparer.OrdinalIgnoreCase);
         var pins=PinnedApps.Items.ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
-        int position=0;
         foreach(var key in pins.Keys.Union(groups.Select(g=>g.Key),StringComparer.OrdinalIgnoreCase))
         {
             if(!taskButtons.TryGetValue(key,out var button))
             {
-                button=new TaskButton((Style)FindResource("Icon"));
+                button=new TaskButton((Style)FindResource("Icon")){Tag=key};
                 button.MouseEnter+=(_,_)=>SchedulePreview(button);
                 button.MouseLeave+=(_,_)=>SchedulePreview(null);
+                nint pressedTask=0;
+                button.PreviewMouseLeftButtonDown+=(_,_)=>pressedTask=focusedTask;
+                button.LostMouseCapture+=(_,_)=>Dispatcher.InvokeAsync(()=>pressedTask=0);
                 button.Click+=(_,_)=>{
                     if(button.Items.Length==0 && button.Pin!=null) LaunchPin(button.Pin);
                     else if(button.Items.Length>1) ShowPreview(button);
-                    else SelectTask(button.Items[0],activePanel==null);
+                    else SelectTask(button.Items[0],activePanel==null &&
+                        (pressedTask!=0 ? pressedTask : focusedTask)==button.Items[0].Handle);
                 };
                 taskButtons.Add(key,button);
-                Tasks.Children.Add(button);
+                if(pins.ContainsKey(key)) Tasks.Children.Insert(Math.Min(pins.Count-1,Tasks.Children.Count),button);
+                else Tasks.Children.Add(button);
             }
             pins.TryGetValue(key,out var pin);
-            if(pin!=null)
-            {
-                if(Tasks.Children[position]!=button)
-                {
-                    Tasks.Children.Remove(button);
-                    Tasks.Children.Insert(position,button);
-                }
-                position++;
-            }
             // EnumWindows returns z-order. Keep cards stationary while focus changes.
             button.Update(groups[key].OrderBy(t=>t.Handle).ToArray(),active,pin);
             if(button.Items.Length==0 && (preview?.Anchor==button || pendingButton==button)) HidePreview(true);
@@ -116,6 +119,7 @@ public partial class MainWindow
             Tasks.Children.Remove(button);
             taskButtons.Remove(key);
         }
+        ApplyRailOrder();
         TaskSection.Visibility=taskButtons.Count==0 ? Visibility.Collapsed : Visibility.Visible;
         preview?.Refresh(active);
     }
@@ -129,7 +133,7 @@ public partial class MainWindow
 
     void SchedulePreview(TaskButton? button)
     {
-        if(activePanel==RailCommands) return;
+        if(activePanel==RailCommands || dragIcon!=null) return;
         previewDelay.Stop();
         pendingButton=button;
         if(button!=null && preview?.Anchor==button)
@@ -175,6 +179,8 @@ public partial class MainWindow
     void SelectTask(TaskWindow task,bool minimize)
     {
         ClosePanels();
-        WindowCatalog.Switch(task,minimize);
+        if(Session!=null && taskButtons.TryGetValue(task.AppId,out var button) && button.IsVisible)
+            TaskMotion.Switch(task,minimize,button);
+        else WindowCatalog.Switch(task,minimize);
     }
 }

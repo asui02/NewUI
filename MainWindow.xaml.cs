@@ -5,6 +5,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -172,13 +173,13 @@ public partial class MainWindow : Window
     {
         bool hidden=panel.Visibility!=Visibility.Visible;
         if(hidden && !open) { closed?.Invoke(); return; }
-        int duration=panel==RailCommands ? (open ? 150 : 100) : panel==Drawer && !open ? 100 : 210;
+        int duration=panel==RailCommands ? (open ? 150 : 100) : panel==Drawer && !open ? 100 : panel==Settings && !open ? 145 : 210;
         if(panel.RenderTransform is not TranslateTransform shift)
             panel.RenderTransform=shift=new TranslateTransform();
         panel.Visibility=Visibility.Visible;
         panel.IsHitTestVisible=open;
         if(!open && panel.IsKeyboardFocusWithin && Window.GetWindow(panel)?.Content is UIElement root) root.Focus();
-        if(panel==RailCommands)
+        if(panel==RailCommands || panel==Settings)
             Animate(panel,OpacityProperty,hidden ? 0 : panel.Opacity,open ? 1 : 0,milliseconds:duration);
         if(panel==Drawer)
         {
@@ -229,7 +230,7 @@ public partial class MainWindow : Window
         else if(activePanel==null) Session?.ReturnToDesktop(this);
         SetIsland(!islandOpen);
     }
-    double PanelOffset(UIElement panel) => panel==RailCommands ? -8 : panel==Drawer ? -300 : panel==SystemPanel ? 318 : -342;
+    double PanelOffset(UIElement panel) => panel==RailCommands ? -8 : panel==Drawer ? -300 : panel==SystemPanel ? 318 : -24;
     void ClosePanels(bool returnToDesktop=true)
     {
         HidePreview();
@@ -238,17 +239,17 @@ public partial class MainWindow : Window
         SetIsland(false);
         if(IsActive && (Rail.IsKeyboardFocusWithin || StatusBar.IsKeyboardFocusWithin))
             DesktopRoot.Focus();
-        if(closing==Drawer && returnToDesktop)
+        if((closing==Drawer || closing==Settings) && returnToDesktop)
         {
-            // Return keyboard focus after the shared surface has contracted.
-            Transition(Drawer,false,PanelOffset(Drawer),()=>{
+            // Keep the host alive through the last frame, including a reversal on a second click.
+            Transition(closing,false,PanelOffset(closing),()=>{
                 if(activePanel==null && !islandOpen) Session?.ReturnToDesktop(this);
             });
         }
         else
         {
             if(closing!=null) Transition(closing,false,PanelOffset(closing));
-            if(returnToDesktop && (closing!=null || !Drawer.IsVisible)) Session?.ReturnToDesktop(this);
+            if(returnToDesktop && (closing!=null || !Drawer.IsVisible && !Settings.IsVisible)) Session?.ReturnToDesktop(this);
         }
         Error.Visibility=Visibility.Collapsed;
         StatusBar.Visibility=full ? Visibility.Collapsed : Visibility.Visible;
@@ -260,6 +261,7 @@ public partial class MainWindow : Window
         bool wasOpen=panel==activePanel;
         ClosePanels(wasOpen);
         if(wasOpen) return;
+        if(panel==Settings) WindowMotion.IsChecked=TaskMotion.Enabled;
         if(panel==Drawer || panel==Settings || panel==RailCommands) Session?.RaiseMenu(this,panel!=Settings);
         StatusBar.Visibility=Visibility.Visible;
         Rail.Visibility=railVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -267,7 +269,8 @@ public partial class MainWindow : Window
         Transition(panel,true,PanelOffset(panel));
         if(panel!=Drawer) return;
         RenderWeather();
-        Query.Clear();
+        if(Query.Text.Length==0) ResetSelection();
+        else Query.Clear();
         Query.Focus();
     }
     void MenuClick(object sender,RoutedEventArgs e) => Toggle(Drawer);
@@ -298,6 +301,7 @@ public partial class MainWindow : Window
     }
     internal void KeyPressed(object sender,KeyEventArgs e)
     {
+        if(dragging && e.Key==Key.Escape) { FinishDrag(false); e.Handled=true; return; }
         if(e.IsRepeat) return;
         switch(e.Key)
         {
@@ -357,10 +361,26 @@ public partial class MainWindow : Window
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
+    int selectedResult=-1;
+
+    void SelectResult(int index)
+    {
+        if(selectedResult>=0) Selector.SetIsSelected(Results.Children[selectedResult],false);
+        selectedResult=index;
+        if(index>=0) Selector.SetIsSelected(Results.Children[index],true);
+    }
+
+    void ResetSelection()
+    {
+        SelectResult(Results.Children.Count==0 ? -1 : 0);
+        ResultScroll.ScrollToTop();
+    }
+
     void Search(object sender,TextChangedEventArgs e) => Populate();
     void Populate()
     {
         var term=Query.Text.Trim();
+        SelectResult(-1);
         Results.Children.Clear();
         foreach(var app in apps)
         {
@@ -380,14 +400,22 @@ public partial class MainWindow : Window
         ResultsLabel.Text=Results.Children.Count==0 ? "Ничего не найдено" :
             term.Length==0 ? "Поиск по приложениям" : $"Результаты · {Results.Children.Count}";
         ResultsLabel.Visibility=term.Length==0 && Results.Children.Count>0 ? Visibility.Collapsed : Visibility.Visible;
-        ResultScroll.ScrollToTop();
+        ResetSelection();
     }
-    void Submit(object sender,KeyEventArgs e)
+    void SearchKey(object sender,KeyEventArgs e)
     {
-        if(e.Key==Key.Enter && Results.Children.Count>0)
+        if(selectedResult<0 || Keyboard.Modifiers!=ModifierKeys.None) return;
+        if(e.Key is Key.Up or Key.Down)
         {
             e.Handled=true;
-            RunPinned(Results.Children[0],e);
+            int step=e.Key==Key.Down ? 1 : -1;
+            SelectResult(Math.Clamp(selectedResult+step,0,Results.Children.Count-1));
+            ((Button)Results.Children[selectedResult]).BringIntoView();
+        }
+        else if(e.Key==Key.Enter)
+        {
+            e.Handled=true;
+            if(!e.IsRepeat) RunPinned(Results.Children[selectedResult],e);
         }
     }
     void RunPinned(object sender,RoutedEventArgs e) => Launch((string)((Button)sender).Tag);

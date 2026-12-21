@@ -2,6 +2,8 @@ using System.IO;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -73,7 +75,7 @@ public partial class MainWindow
         ClosePanels();
         await Task.Delay(170);
         Check(!RailCommands.IsVisible);
-        Check(SettingsButton.Template.FindName("Surface",SettingsButton) is Border {CornerRadius.TopLeft:6.5});
+        Check(SettingsButton.Template.FindName("Surface",SettingsButton) is Border {CornerRadius.TopLeft:0});
         Check(StatusBar.Template.FindName("Surface",StatusBar) is Border {CornerRadius.TopLeft:13});
         Check(new Typeface(Clock.FontFamily,Clock.FontStyle,Clock.FontWeight,Clock.FontStretch)
             .TryGetGlyphTypeface(out var face) && face.FontUri.ToString().Contains("Inter-SemiBold",StringComparison.OrdinalIgnoreCase));
@@ -95,8 +97,25 @@ public partial class MainWindow
             Check(!full && !Drawer.IsVisible && Rail.IsVisible && IsKeyboardFocusWithin);
         }
         Toggle(Drawer);
+        void Arrow(Key key)=>Query.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(Query)!,Environment.TickCount,key){RoutedEvent=Keyboard.PreviewKeyDownEvent});
+        if(apps.Length>1)
+        {
+            Check(Selector.GetIsSelected(Results.Children[0]));
+            Arrow(Key.Up);
+            Check(selectedResult==0);
+            Arrow(Key.Down);
+            Check(selectedResult==1 && Selector.GetIsSelected(Results.Children[1]) &&
+                !Selector.GetIsSelected(Results.Children[0]) && Query.IsKeyboardFocused);
+            Arrow(Key.Up);
+            Check(selectedResult==0);
+            Arrow(Key.Down);
+            Query.Text=apps[1].Name;
+            Check(selectedResult==0 && Selector.GetIsSelected(Results.Children[0]));
+        }
         Query.Text=Guid.NewGuid().ToString();
-        Check(Results.Children.Count==0);
+        Arrow(Key.Down);
+        Check(Results.Children.Count==0 && selectedResult==-1);
         Query.Clear();
         Check(Results.Children.Count==apps.Length);
         Toggle(Settings);

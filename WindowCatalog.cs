@@ -14,7 +14,7 @@ internal sealed class WindowCatalog
     [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback,nint data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(nint hwnd,Callback callback,nint data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
-    [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd,int command);
     [DllImport("user32.dll")] static extern int GetWindowLongW(nint hwnd,int index);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(nint hwnd,StringBuilder title,int count);
@@ -25,7 +25,7 @@ internal sealed class WindowCatalog
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd,int state);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd,int attr,out int value,int size);
-    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool PostMessageW(nint hwnd,uint msg,nint w,nint l);
     [DllImport("kernel32.dll")] static extern Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(uint access,bool inherit,int pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
@@ -139,7 +139,7 @@ internal sealed class WindowCatalog
     {
         if(!Valid(task)) return;
         if(IsIconic(task.Handle)) ShowWindowAsync(task.Handle,9);
-        else if(minimize && ActiveRoot(GetForegroundWindow())==task.Handle) { ShowWindowAsync(task.Handle,6); return; }
+        else if(minimize) { ShowWindowAsync(task.Handle,6); return; }
         SetForegroundWindow(task.Handle);
     }
 }

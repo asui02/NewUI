@@ -30,12 +30,17 @@ internal static class ShellGuard
         }
     }
 
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint GetProp(nint hwnd,string name);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern bool SetProp(nint hwnd,string name,nint value);
+    internal const string RailEnabled="NewUI.Rail.Enabled";
     internal static bool RailVisible(nint monitor,int owner)
     {
         var rail=FindWindowEx(0,0,null,$"NewUI.Rail.{monitor}");
-        if(rail==0 || !IsWindowVisible(rail)) return false;
+        if(rail==0) return false;
         GetWindowThreadProcessId(rail,out int pid);
-        return pid==owner;
+        if(pid!=owner) return false;
+        var enabled=GetProp(rail,RailEnabled);
+        return enabled==0 ? IsWindowVisible(rail) : enabled==1;
     }
 
     internal static bool OwnedBy(int pid,string name)
@@ -111,6 +116,7 @@ internal static class ShellGuard
         }
         finally
         {
+            TaskMotion.Recover(pid);
             foreach(var (hwnd,originalPid) in hidden)
             {
                 GetWindowThreadProcessId(hwnd,out int current);
