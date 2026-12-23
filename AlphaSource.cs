@@ -71,6 +71,9 @@ internal sealed class AlphaSource : IUpdateSource
         if(latest==0) throw new InvalidDataException("No Alpha releases");
         var files=await Index(latest).ConfigureAwait(false);
         var feed=Verify(files[0],files[1],latest);
+        // Delta reconstruction may change ZIP metadata. Download the exact archive
+        // whose SHA-256 is covered by the signed manifest.
+        feed.Assets=feed.Assets.Where(a=>a.Type==VelopackAssetType.Full).ToArray();
         download=new SimpleWebSource(BaseUrl(latest));
         return feed;
     }

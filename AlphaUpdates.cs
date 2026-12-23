@@ -65,6 +65,13 @@ internal sealed class AlphaUpdates
         {
             Report("Проверяем пакет перед установкой…");
             await VerifyDownloaded();
+            var directory=Velopack.Locators.VelopackLocator.Current.AppContentDir;
+            if(directory!=null && UpdateLock.Check(directory,view.Session?.GuardId) is string blocked)
+            {
+                busy=false;
+                Report(blocked);
+                return;
+            }
             AlphaRecovery.Arm(update!.TargetFullRelease.Version.Patch);
             manager!.WaitExitThenApplyUpdates(update.TargetFullRelease,silent:false,restart:false);
             if(view.Session!=null) view.Session.Exit();
@@ -112,11 +119,12 @@ internal sealed class AlphaUpdates
         if(update!=null && Auto) await Download();
     }
 
+    string PackagePath=>Path.Combine(Velopack.Locators.VelopackLocator.Current.PackagesDir!,update!.TargetFullRelease.FileName);
+
     async Task VerifyDownloaded()
     {
         var target=update!.TargetFullRelease;
-        var path=Path.Combine(Velopack.Locators.VelopackLocator.Current.PackagesDir!,target.FileName);
-        await using var file=File.OpenRead(path);
+        await using var file=File.OpenRead(PackagePath);
         if(file.Length!=target.Size || !Convert.ToHexString(await SHA256.HashDataAsync(file))
             .Equals(target.SHA256,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
     }
@@ -130,12 +138,21 @@ internal sealed class AlphaUpdates
             IProgress<int> progress=new Progress<int>(p=>{ if(busy && !ready) Report($"Загрузка · {p}%"); });
             Report("Сохраняем текущую версию для отката…");
             await AlphaRecovery.Backup(manager!.CurrentVersion!.Patch);
+            // Velopack may reuse a previously reconstructed archive with different ZIP metadata.
+            if(File.Exists(PackagePath))
+            {
+                try { await VerifyDownloaded(); }
+                catch(InvalidDataException) { File.Delete(PackagePath); }
+            }
             await manager!.DownloadUpdatesAsync(update!,progress.Report);
             await VerifyDownloaded();
             ready=true;
             Report($"{AlphaSource.Display(update!.TargetFullRelease.Version.Patch)} готова. NewUI закроется и восстановит рабочий стол Windows. После установки запустите NewUI вручную.");
         }
-        catch(Exception) { Report("Загрузка или проверка пакета не удалась. Повторите попытку."); }
+        catch(InvalidDataException) { Report("Размер или контрольная сумма пакета не совпадает. Установка заблокирована."); }
+        catch(CryptographicException) { Report("Подпись пакета для отката недействительна. Установка заблокирована."); }
+        catch(UnauthorizedAccessException) { Report("Нет доступа к папке обновлений NewUI."); }
+        catch(Exception) { Report("Не удалось скачать обновление или сохранить пакет для отката. Повторите попытку."); }
         finally { busy=false; Changed?.Invoke(); }
     }
 }

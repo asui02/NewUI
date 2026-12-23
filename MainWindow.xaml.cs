@@ -430,7 +430,11 @@ public partial class MainWindow : Window
         try
         {
             if(string.IsNullOrEmpty(target)) throw new DirectoryNotFoundException("Папка недоступна");
-            Process.Start(new ProcessStartInfo(target){UseShellExecute=true})?.Dispose();
+            // A child inheriting NewUI's "current" directory can block Velopack's rename on exit.
+            Process.Start(new ProcessStartInfo(target){
+                UseShellExecute=true,
+                WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            })?.Dispose();
         }
         catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {

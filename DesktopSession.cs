@@ -47,6 +47,7 @@ internal sealed class DesktopSession : IDisposable
     readonly ForegroundCallback foreground;
     readonly WindowCatalog windows=new();
     Process? guard;
+    internal int? GuardId=>guard?.Id;
     StartShortcut? shortcut;
     nint hook,raised,hotkeyOwner,previous;
     bool exiting;

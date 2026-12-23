@@ -58,17 +58,18 @@ jobs:
           $last = gh release list --exclude-drafts --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | startswith("v0.")))][0].tagName // empty'
           if ($LASTEXITCODE) { throw 'Release lookup failed' }
           if ($last -and $last -ne $env:TAG) {
-            gh release download $last -p '*-full.nupkg' -p 'releases.alpha.json*' --dir artifacts/release
+            gh release download $last -p '*-full.nupkg' -p 'releases.alpha.json*' --dir artifacts/previous
             if ($LASTEXITCODE) { throw 'Download failed' }
-            $check = Start-Process artifacts/app/NewUI.exe -ArgumentList '--verify-previous', 'artifacts/release/releases.alpha.json' -PassThru -Wait
+            $check = Start-Process artifacts/app/NewUI.exe -ArgumentList '--verify-previous', 'artifacts/previous/releases.alpha.json' -PassThru -Wait
             if ($check.ExitCode) { throw 'Previous release failed verification' }
-            Remove-Item artifacts/release/releases.alpha.json*
           }
           & "$env:RUNNER_TEMP\vpk\vpk.exe" pack -u NewUI.Alpha -v $env:VERSION -c alpha -r win-x64 -p artifacts/app -e NewUI.exe --packTitle NewUI --packAuthors asui02 --releaseNotes RELEASE-NOTES.md -o artifacts/release
           if ($LASTEXITCODE) { throw 'Packaging failed' }
           $file = 'artifacts/release/releases.alpha.json'
           $feed = Get-Content $file -Raw | ConvertFrom-Json
-          $feed.Assets = @($feed.Assets | Where-Object Version -eq $env:VERSION)
+          # Older clients verify the exact full archive, including ZIP metadata.
+          $feed.Assets = @($feed.Assets | Where-Object { $_.Version -eq $env:VERSION -and $_.Type -eq 'Full' })
+          if ($feed.Assets.Count -ne 1) { throw 'Expected a single full package' }
           $feed | ConvertTo-Json -Depth 10 -Compress | Set-Content $file -Encoding utf8NoBOM
       - name: Sign Alpha manifest
         env:
